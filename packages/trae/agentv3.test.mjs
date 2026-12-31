@@ -540,6 +540,50 @@ test("a conversation over what the task takes is still answered by llm_utils_cha
   expect(f.seen.some((r) => "POST " + r.path === TASK)).toBe(false)
 })
 
+test("over task size with v5 also refusing 4011, llm_utils_chat is asked before reporting too long", async () => {
+  for (const known of [false, true]) {
+    f?.close()
+    f = fakeTrae()
+    const V5 = "POST /api/agent/v5/generate"
+    f.route(V5, () => json({ code: 4011, message: "access_rejected [U002]" }, 403))
+    f.route(CHAT, () => sse([["output", { response: "chat answers" }], ["done", { finish_reason: "stop" }]]))
+    f.route(TASK, () => sse([["thought", { thought: "task answers" }], ["turn_completion", { task_completion: true }]]))
+    const send = await plugin()
+    if (known) {
+      // put the account on the task-first hold (its llm_utils_chat refused once, the task answered)
+      f.route(CHAT, () => sse([["error", { code: 4011, message: "limited" }]]))
+      expect((await send({ model: "glm-5", messages: [{ role: "user", content: "hi" }] })).status).toBe(200)
+      f.route(CHAT, () => sse([["output", { response: "chat answers" }], ["done", { finish_reason: "stop" }]]))
+    }
+    const tasks = () => f.seen.filter((r) => "POST " + r.path === TASK).length
+    const before = tasks()
+    const res = await send({ model: "glm-5", messages: [{ role: "user", content: "x".repeat(200_000) }] })
+    expect(res.status).toBe(200)
+    expect((await res.json()).choices[0].message.content).toBe("chat answers")
+    expect(f.seen.some((r) => r.path === "/api/agent/v3/llm_utils_chat")).toBe(true)
+    expect(tasks()).toBe(before)
+  }
+})
+
+test("over task size with v5 and llm_utils_chat both refusing 4011, the reply is still context_length_exceeded", async () => {
+  f = fakeTrae()
+  const V5 = "POST /api/agent/v5/generate"
+  f.route(V5, () => json({ code: 4011, message: "access_rejected [U002]" }, 403))
+  f.route(CHAT, () => sse([["error", { code: 4011, message: "limited" }]]))
+  f.route(TASK, () => sse([["thought", { thought: "task answers" }], ["turn_completion", { task_completion: true }]]))
+  const send = await plugin()
+  const tasks = () => f.seen.filter((r) => "POST " + r.path === TASK).length
+  const before = tasks()
+  const res = await send({ model: "glm-5", messages: [{ role: "user", content: "x".repeat(200_000) }] })
+  expect(res.status).toBe(400)
+  const { error } = await res.json()
+  expect(error.code).toBe("context_length_exceeded")
+  expect(error.message).toContain("llm_utils_chat answered code 4011")
+  // llm_utils_chat was really asked in this turn, not named by a leftover refusal of v5
+  expect(f.seen.some((r) => r.path === "/api/agent/v3/llm_utils_chat")).toBe(true)
+  expect(tasks()).toBe(before)
+})
+
 test("the task's 4011 or a server error is not taken for a refusal of the request: the 4011 goes out as before", async () => {
   for (const task of [
     () => sse([["error", { code: 4011, message: "task limited" }]]),

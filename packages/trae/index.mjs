@@ -6709,7 +6709,6 @@ const makePlugin = (site) => async ({ client, magpie }) => {
             // instead (MingZee_mz on X)
             const v3able = site.id === "trae-cn" && !isEnterprise(a, site) && agentV3Channel()
             const v3Model = base.endsWith(MAX) && !entry ? base.slice(0, -MAX.length) : base
-            let triedV3 = false
             // v3Why: what the task last said when it refused, and whether
             // that was about this request (taskRefusedRequest) and not the
             // account, so the chat's 4011 isn't what goes out for it
@@ -6722,7 +6721,6 @@ const makePlugin = (site) => async ({ client, magpie }) => {
             // which leaves it unasked too; 0 when it fits
             let v3Long = 0
             const askV3 = async () => {
-              triedV3 = true
               v3Why = null
               const dev = chatDevice(a, site)
               const rid = randomUUID()
@@ -6959,6 +6957,16 @@ const makePlugin = (site) => async ({ client, magpie }) => {
                   // not listed for: the next function that lists it may take it
                   if (v5on && String(e.code) === "5900000") continue fns
                   if (onConsole(host) && consoleRefuses(e.code)) { refused = true; break fns }
+                  // v5 refused this account with 4011 before llm_utils_chat was
+                  // asked: the fallbacks after fns name llm_utils_chat's 4011
+                  // (and on an over-task-size prompt report too long on it), so
+                  // give llm_utils_chat the ask itself once on v3.
+                  if (v5on && REFUSED.includes(e.code) && !v3only) {
+                    v3only = true
+                    v5absent = true
+                    fi = -1
+                    continue fns
+                  }
                   if (res.status === 400 && wrongFunction(e.code)) continue fns
                   if (flip(e.code)) continue device
                   break fns
@@ -7124,7 +7132,7 @@ const makePlugin = (site) => async ({ client, magpie }) => {
               await save(toAuth(a, site))
               readAt.delete(who)
             }
-            if (v3able && !triedV3 && why && REFUSED.includes(why.code)) {
+            if (v3able && !v3Asked && !v3Long && why && REFUSED.includes(why.code)) {
               // llm_utils_chat turned the account away with 4011 on every
               // function and device: its agent task may still answer it
               const out = await askV3()

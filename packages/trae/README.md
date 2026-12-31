@@ -638,7 +638,12 @@ the same 403 and 4011 as an account it turns away: a contributor measured
 in it twice, so about 120 KB of text reaches it. Since 0.2.114 such a request
 isn't sent to the task. `llm_utils_chat` is still asked, and when that answers
 4011 too, the reply is a 400 `context_length_exceeded` that says the prompt is
-too long, which agents compact on, not a 429 that rests the account.
+too long, which agents compact on, not a 429 that rests the account. Since
+0.2.116 a 4011 from v5 itself first gives `llm_utils_chat` a v3 ask, where
+0.2.114 only fell back to `llm_utils_chat` on a v5 404 or `agent_v5` off: v5's
+4011 could otherwise reach the task (which then couldn't take the prompt) or
+the 400 without `llm_utils_chat` being asked, and the 400 blamed it for the
+4011.
 
 A host still on 0.2.82 or older answers the same 4011: it needs this
 release or newer. Magpie holds a plugin's automatic update while requests
